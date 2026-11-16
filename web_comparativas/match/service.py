@@ -387,7 +387,7 @@ def listar_articulos(
                 mq = mq.where(M.subnegocio == sub)
             conds.append(P.candidato_codigo.in_(mq))
 
-    # Decisión vigente del par (producto + código). producto_plataforma es UNIQUE en
+    # Decisión vigente del par (producto + código). El par es UNIQUE en
     # match_homologaciones → el LEFT JOIN no multiplica filas.
     H = MatchHomologacion
     join_h = and_(
@@ -502,6 +502,9 @@ def detalle_articulo(
                 db.execute(
                     select(func.count(EV.id)).where(
                         EV.producto_plataforma == h.producto_plataforma,
+                        # Por PAR; los eventos viejos sin código (regla anterior: 1 fila por
+                        # descripción) siguen valiendo para su descripción.
+                        or_(EV.codigo_elegido == h.codigo_elegido, EV.codigo_elegido.is_(None)),
                         EV.decision == EVENTO_PAPELERA_ELIMINADO,
                         EV.created_at >= h.updated_at,
                     )
@@ -653,6 +656,9 @@ def match_papelera(db: Session, run_id: int | None = None) -> dict[str, Any]:
         elim = db.execute(
             select(func.count(EV.id)).where(
                 EV.producto_plataforma == h.producto_plataforma,
+                # Por PAR; los eventos viejos sin código (regla anterior: 1 fila por
+                # descripción) siguen valiendo para su descripción.
+                or_(EV.codigo_elegido == h.codigo_elegido, EV.codigo_elegido.is_(None)),
                 EV.decision == EVENTO_PAPELERA_ELIMINADO,
                 EV.created_at >= h.updated_at,
             )

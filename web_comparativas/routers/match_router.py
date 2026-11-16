@@ -2,7 +2,8 @@
 
 Sirve el maestro de artículos y el detalle de candidatas SIEMPRE paginado desde la
 tabla compacta `match_propuestas` (corrida vigente). Persiste decisiones de
-homologación en `match_homologaciones` (upsert last-wins) + bitácora
+homologación en `match_homologaciones` (una fila por PAR descripción + código: una
+descripción puede quedar homologada con varios artículos) + bitácora
 `match_homologacion_eventos`.
 
 Seguridad:
@@ -18,9 +19,10 @@ import datetime as dt
 import logging
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from web_comparativas.match import MATCH_ENABLED
@@ -43,6 +45,7 @@ from web_comparativas.match.service import (
     match_papelera,
     match_resumen,
 )
+from web_comparativas.models import User
 from web_comparativas.policy import can_access
 
 router = APIRouter(prefix="/api/mercado-privado/match", tags=["match"])
@@ -198,73 +201,175 @@ def match_desempeno_endpoint(
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Decisiones (upsert last-wins + bitácora). Usuario sellado server-side.
+# Decisiones POR PAR (producto_plataforma, codigo_elegido) + bitácora. Usuario sellado
+# server-side. Regla de negocio (nov-2026): una descripción se homologa con TODOS los
+# artículos que sirvan → decidir otra candidata de la misma descripción NO pisa nada.
 # ──────────────────────────────────────────────────────────────────────────────
 
 class HomologarBody(BaseModel):
     producto_plataforma: str = Field(..., min_length=1)
-    codigo_elegido: str | None = None       # normalmente = candidato_codigo, editable
+    codigo_elegido: str | None = None       # = candidato_codigo del par (obligatorio)
     descripcion_elegida: str | None = None
+    # True = la usuaria vio el aviso "Ya la decidió X como …" y confirmó reemplazar.
+    confirmar: bool = False
     # NB: NO existe campo `usuario` a propósito: se sella server-side desde la sesión.
 
 
 class DescartarBody(BaseModel):
     producto_plataforma: str = Field(..., min_length=1)
-    codigo_elegido: str | None = None       # opcional (qué candidato se rechazó)
+    codigo_elegido: str | None = None       # = candidato_codigo del par (obligatorio)
+    confirmar: bool = False
 
 
-def _upsert_homologacion(
+def _nombre_usuario(db: Session, usuario: str | None) -> str:
+    """Nombre visible para el aviso (full_name / name; si no, el email)."""
+    if not usuario:
+        return ""
+    row = db.execute(
+        select(User.full_name, User.name).where(func.lower(User.email) == usuario.strip().lower())
+    ).first()
+    if row and (row.full_name or row.name):
+        return row.full_name or row.name
+    return usuario
+
+
+def _mismo_usuario(a: str | None, b: str | None) -> bool:
+    return (a or "").strip().lower() == (b or "").strip().lower()
+
+
+def _codigo_obligatorio(codigo: str | None) -> str:
+    cod = (codigo or "").strip()
+    if not cod:
+        raise HTTPException(status_code=422, detail="codigo_elegido vacío: la decisión es por par (descripción + código).")
+    return cod
+
+
+class ConflictoDecision(Exception):
+    """El MISMO par ya lo decidió otra usuaria con otra decisión (y no vino `confirmar`).
+    No se usa HTTPException: el handler global de la app aplana `detail` a texto en
+    /api/*; el endpoint arma el 409 con el detalle estructurado para el aviso."""
+
+    def __init__(self, payload: dict):
+        super().__init__(payload.get("mensaje"))
+        self.payload = payload
+
+
+def _respuesta_conflicto(exc: ConflictoDecision) -> JSONResponse:
+    return JSONResponse(
+        status_code=409,
+        content={"ok": False, "status": 409, "error": exc.payload["mensaje"], "detail": exc.payload},
+    )
+
+
+def _decidir_par(
     db: Session,
     *,
     producto_plataforma: str,
+    codigo_elegido: str,
     decision: str,
     usuario: str,
-    codigo_elegido: str | None,
     descripcion_elegida: str | None,
     run_id: int | None,
-) -> MatchHomologacion:
-    """Upsert last-wins por `producto_plataforma` (portable SQLite/PG) + evento append-only.
+    confirmar: bool,
+) -> dict:
+    """Upsert POR PAR + evento append-only. Devuelve {row, resultado, previa}.
 
-    Idempotente: reenviar la misma decisión actualiza la fila vigente (updated_at) y deja
-    otro registro en la bitácora, sin romper nada.
+      - par sin decisión               → inserta (resultado 'nueva').
+      - par con la MISMA decisión      → NO hace nada: conserva autora y fecha ('sin_cambios').
+      - par con OTRA decisión, misma
+        usuaria                        → actualiza ('cambiada').
+      - par con OTRA decisión de OTRA
+        usuaria y sin `confirmar`      → ConflictoDecision: 409 con quién/qué/cuándo (aviso).
+      - ídem con `confirmar`           → actualiza ('reemplazada').
+    Las demás candidatas de la misma descripción no se tocan.
     """
-    now = dt.datetime.utcnow()
-    existente = db.execute(
-        select(MatchHomologacion).where(
-            MatchHomologacion.producto_plataforma == producto_plataforma
-        )
-    ).scalar_one_or_none()
+    def _buscar():
+        return db.execute(
+            select(MatchHomologacion).where(
+                MatchHomologacion.producto_plataforma == producto_plataforma,
+                MatchHomologacion.codigo_elegido == codigo_elegido,
+            )
+        ).scalar_one_or_none()
 
-    if existente is None:
-        existente = MatchHomologacion(
+    for intento in (1, 2):
+        existente = _buscar()
+        if existente is not None and existente.decision == decision:
+            return {"row": existente, "resultado": "sin_cambios", "previa": None}
+
+        previa = None
+        if existente is not None:
+            previa = {"decision": existente.decision, "usuario": existente.usuario,
+                      "updated_at": existente.updated_at.isoformat() if existente.updated_at else None}
+            if not _mismo_usuario(existente.usuario, usuario) and not confirmar:
+                raise ConflictoDecision({
+                    "conflicto": True,
+                    "mensaje": (f"Ya la decidió {_nombre_usuario(db, existente.usuario)} como "
+                                f"{existente.decision}."),
+                    "decision_existente": existente.decision,
+                    "usuario_existente": existente.usuario,
+                    "nombre_existente": _nombre_usuario(db, existente.usuario),
+                    "updated_at": previa["updated_at"],
+                    "producto_plataforma": producto_plataforma,
+                    "codigo_elegido": codigo_elegido,
+                })
+
+        now = dt.datetime.utcnow()
+        if existente is None:
+            existente = MatchHomologacion(
+                producto_plataforma=producto_plataforma,
+                codigo_elegido=codigo_elegido,
+                descripcion_elegida=descripcion_elegida,
+                decision=decision,
+                usuario=usuario,
+                import_run_id=run_id,
+                created_at=now,
+                updated_at=now,
+            )
+            db.add(existente)
+            resultado = "nueva"
+        else:
+            resultado = "cambiada" if _mismo_usuario(existente.usuario, usuario) else "reemplazada"
+            if descripcion_elegida is not None:
+                existente.descripcion_elegida = descripcion_elegida
+            existente.decision = decision
+            existente.usuario = usuario
+            existente.import_run_id = run_id
+            existente.updated_at = now
+
+        db.add(MatchHomologacionEvento(
             producto_plataforma=producto_plataforma,
-            codigo_elegido=codigo_elegido,
-            descripcion_elegida=descripcion_elegida,
             decision=decision,
+            codigo_elegido=codigo_elegido,
             usuario=usuario,
-            import_run_id=run_id,
             created_at=now,
-            updated_at=now,
-        )
-        db.add(existente)
-    else:
-        existente.codigo_elegido = codigo_elegido
-        existente.descripcion_elegida = descripcion_elegida
-        existente.decision = decision
-        existente.usuario = usuario
-        existente.import_run_id = run_id
-        existente.updated_at = now
+        ))
+        try:
+            db.commit()
+        except IntegrityError:
+            # Carrera: otra request insertó el MISMO par entre el SELECT y el INSERT.
+            # Se reintenta UNA vez leyendo la fila que ganó (aplica las mismas reglas).
+            db.rollback()
+            if intento == 2:
+                raise
+            continue
+        db.refresh(existente)
+        return {"row": existente, "resultado": resultado, "previa": previa}
+    raise RuntimeError("inalcanzable")
 
-    db.add(MatchHomologacionEvento(
-        producto_plataforma=producto_plataforma,
-        decision=decision,
-        codigo_elegido=codigo_elegido,
-        usuario=usuario,
-        created_at=now,
-    ))
-    db.commit()
-    db.refresh(existente)
-    return existente
+
+def _respuesta_decision(r: dict) -> dict:
+    row = r["row"]
+    return {
+        "ok": True,
+        "resultado": r["resultado"],          # nueva | sin_cambios | cambiada | reemplazada
+        "noop": r["resultado"] == "sin_cambios",
+        "decision": row.decision,
+        "producto_plataforma": row.producto_plataforma,
+        "codigo_elegido": row.codigo_elegido,
+        "usuario": row.usuario,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+        "previa": r["previa"],
+    }
 
 
 def _run_id_vigente(db: Session) -> int | None:
@@ -279,33 +384,35 @@ def match_homologar(
     db: Session = Depends(get_db),
     body: HomologarBody = Body(...),
 ):
-    """Marca una descripción de portal como HOMOLOGADA con el código elegido.
-    Usuario sellado server-side. Upsert last-wins + bitácora. Idempotente."""
+    """Homologa el PAR (descripción de portal, código). Usuario sellado server-side.
+    Si el par ya está homologado no cambia nada (conserva autora y fecha); si otra
+    usuaria lo había descartado responde 409 salvo `confirmar`."""
     _require_enabled()
     usuario = _sello_usuario(user)
     producto = body.producto_plataforma.strip()
     if not producto:
         raise HTTPException(status_code=422, detail="producto_plataforma vacío.")
+    codigo = _codigo_obligatorio(body.codigo_elegido)
 
-    row = _upsert_homologacion(
-        db,
-        producto_plataforma=producto,
-        decision=DECISION_HOMOLOGADO,
-        usuario=usuario,
-        codigo_elegido=(body.codigo_elegido or "").strip() or None,
-        descripcion_elegida=body.descripcion_elegida,
-        run_id=_run_id_vigente(db),
-    )
-    logger.info("[MATCH][API] homologar producto=%r por=%s codigo=%s",
-                producto[:80], usuario, row.codigo_elegido)
-    return {
-        "ok": True,
-        "decision": row.decision,
-        "producto_plataforma": row.producto_plataforma,
-        "codigo_elegido": row.codigo_elegido,
-        "usuario": row.usuario,
-        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
-    }
+    try:
+        r = _decidir_par(
+            db,
+            producto_plataforma=producto,
+            codigo_elegido=codigo,
+            decision=DECISION_HOMOLOGADO,
+            usuario=usuario,
+            descripcion_elegida=body.descripcion_elegida,
+            run_id=_run_id_vigente(db),
+            confirmar=body.confirmar,
+        )
+    except ConflictoDecision as exc:
+        logger.info("[MATCH][API] homologar CONFLICTO producto=%r codigo=%s por=%s existente=%s/%s",
+                    producto[:80], codigo, usuario, exc.payload["decision_existente"],
+                    exc.payload["usuario_existente"])
+        return _respuesta_conflicto(exc)
+    logger.info("[MATCH][API] homologar producto=%r por=%s codigo=%s resultado=%s",
+                producto[:80], usuario, codigo, r["resultado"])
+    return _respuesta_decision(r)
 
 
 @router.post("/descartar")
@@ -315,35 +422,56 @@ def match_descartar(
     db: Session = Depends(get_db),
     body: DescartarBody = Body(...),
 ):
-    """Marca una descripción de portal como DESCARTADA (sin match válido).
-    Usuario sellado server-side. Upsert last-wins + bitácora. Idempotente."""
+    """Descarta el PAR (descripción de portal, código): ese artículo no sirve para esa
+    descripción. No toca otras candidatas de la descripción. Mismas reglas que homologar."""
     _require_enabled()
     usuario = _sello_usuario(user)
     producto = body.producto_plataforma.strip()
     if not producto:
         raise HTTPException(status_code=422, detail="producto_plataforma vacío.")
+    codigo = _codigo_obligatorio(body.codigo_elegido)
 
-    row = _upsert_homologacion(
-        db,
-        producto_plataforma=producto,
-        decision=DECISION_DESCARTADO,
-        usuario=usuario,
-        codigo_elegido=(body.codigo_elegido or "").strip() or None,
-        descripcion_elegida=None,
-        run_id=_run_id_vigente(db),
-    )
-    logger.info("[MATCH][API] descartar producto=%r por=%s", producto[:80], usuario)
-    return {
-        "ok": True,
-        "decision": row.decision,
-        "producto_plataforma": row.producto_plataforma,
-        "usuario": row.usuario,
-        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
-    }
+    try:
+        r = _decidir_par(
+            db,
+            producto_plataforma=producto,
+            codigo_elegido=codigo,
+            decision=DECISION_DESCARTADO,
+            usuario=usuario,
+            descripcion_elegida=None,
+            run_id=_run_id_vigente(db),
+            confirmar=body.confirmar,
+        )
+    except ConflictoDecision as exc:
+        logger.info("[MATCH][API] descartar CONFLICTO producto=%r codigo=%s por=%s existente=%s/%s",
+                    producto[:80], codigo, usuario, exc.payload["decision_existente"],
+                    exc.payload["usuario_existente"])
+        return _respuesta_conflicto(exc)
+    logger.info("[MATCH][API] descartar producto=%r por=%s codigo=%s resultado=%s",
+                producto[:80], usuario, codigo, r["resultado"])
+    return _respuesta_decision(r)
 
 
 class RevertirBody(BaseModel):
     producto_plataforma: str = Field(..., min_length=1)
+    # Código del par a revertir. Opcional SOLO por compatibilidad con pestañas abiertas
+    # con el JS viejo: sin código se acepta si la descripción tiene UNA sola decisión.
+    codigo_elegido: str | None = None
+
+
+def _resolver_par(db: Session, producto: str, codigo: str | None) -> MatchHomologacion | None:
+    """Fila del par. Sin código: la única decisión de la descripción (422 si hay varias)."""
+    q = select(MatchHomologacion).where(MatchHomologacion.producto_plataforma == producto)
+    cod = (codigo or "").strip()
+    if cod:
+        return db.execute(q.where(MatchHomologacion.codigo_elegido == cod)).scalar_one_or_none()
+    filas = db.execute(q).scalars().all()
+    if len(filas) > 1:
+        raise HTTPException(
+            status_code=422,
+            detail="La descripción tiene varias decisiones: falta codigo_elegido para saber cuál revertir.",
+        )
+    return filas[0] if filas else None
 
 
 @router.post("/revertir")
@@ -352,47 +480,40 @@ def match_revertir(
     db: Session = Depends(get_db),
     body: RevertirBody = Body(...),
 ):
-    """Revierte la decisión vigente de una descripción de portal: ELIMINA la fila de
-    `match_homologaciones` (sea 'homologado' o 'descartado') y deja un evento
-    'revertido' en la bitácora. Idempotente: si ya no hay decisión, responde OK.
-    Usuario sellado server-side."""
+    """Revierte la decisión vigente del PAR: ELIMINA esa fila de `match_homologaciones`
+    (sea 'homologado' o 'descartado') y deja un evento 'revertido' con el código. Las
+    otras candidatas de la descripción no se tocan. Idempotente: si ya no hay decisión,
+    responde OK. Usuario sellado server-side."""
     _require_enabled()
     usuario = _sello_usuario(user)
     producto = body.producto_plataforma.strip()
     if not producto:
         raise HTTPException(status_code=422, detail="producto_plataforma vacío.")
 
-    existente = db.execute(
-        select(MatchHomologacion).where(
-            MatchHomologacion.producto_plataforma == producto
-        )
-    ).scalar_one_or_none()
-
+    existente = _resolver_par(db, producto, body.codigo_elegido)
     decision_previa = existente.decision if existente is not None else None
+    codigo = existente.codigo_elegido if existente is not None else (body.codigo_elegido or "").strip() or None
     revertido = False
     if existente is not None:
-        db.execute(
-            delete(MatchHomologacion).where(
-                MatchHomologacion.producto_plataforma == producto
-            )
-        )
+        db.execute(delete(MatchHomologacion).where(MatchHomologacion.id == existente.id))
         db.add(MatchHomologacionEvento(
             producto_plataforma=producto,
             decision=DECISION_REVERTIDO,
-            codigo_elegido=existente.codigo_elegido,
+            codigo_elegido=codigo,
             usuario=usuario,
             created_at=dt.datetime.utcnow(),
         ))
         revertido = True
     db.commit()
 
-    logger.info("[MATCH][API] revertir producto=%r por=%s previa=%s revertido=%s",
-                producto[:80], usuario, decision_previa, revertido)
+    logger.info("[MATCH][API] revertir producto=%r codigo=%s por=%s previa=%s revertido=%s",
+                producto[:80], codigo, usuario, decision_previa, revertido)
     return {
         "ok": True,
         "revertido": revertido,
         "decision_previa": decision_previa,
         "producto_plataforma": producto,
+        "codigo_elegido": codigo,
         "usuario": usuario,
     }
 
@@ -403,6 +524,8 @@ def match_revertir(
 
 class PapeleraEliminarBody(BaseModel):
     producto_plataforma: str = Field(..., min_length=1)
+    # Código del par (opcional solo por compatibilidad con el JS viejo; ver RevertirBody).
+    codigo_elegido: str | None = None
 
 
 @router.get("/papelera")
@@ -415,15 +538,28 @@ def match_papelera_endpoint(
     return {"ok": True, "data": match_papelera(db)}
 
 
-def _marcar_eliminado(db: Session, producto: str, usuario: str) -> bool:
-    """Registra evento 'papelera_eliminado' si el producto está hoy en papelera y aún
-    no fue eliminado. Idempotente: si ya no figura en papelera, no agrega nada."""
-    en_papelera = {it["producto_plataforma"] for it in match_papelera(db)["items"]}
-    if producto not in en_papelera:
+def _marcar_eliminado(db: Session, producto: str, codigo: str | None, usuario: str,
+                      items: list[dict] | None = None) -> bool:
+    """Registra evento 'papelera_eliminado' (con el código del par) si ese par está hoy
+    en la papelera. Sin código: vale si la descripción tiene UN solo par en papelera.
+    Idempotente: si ya no figura en papelera, no agrega nada."""
+    if items is None:
+        items = match_papelera(db)["items"]
+    en_pap = [it for it in items if it["producto_plataforma"] == producto]
+    cod = (codigo or "").strip()
+    if cod:
+        en_pap = [it for it in en_pap if (it.get("candidato_codigo") or "") == cod]
+    elif len(en_pap) > 1:
+        raise HTTPException(
+            status_code=422,
+            detail="La descripción tiene varios descartes en papelera: falta codigo_elegido.",
+        )
+    if not en_pap:
         return False
     db.add(MatchHomologacionEvento(
         producto_plataforma=producto,
         decision=EVENTO_PAPELERA_ELIMINADO,
+        codigo_elegido=en_pap[0].get("candidato_codigo"),
         usuario=usuario,
         created_at=dt.datetime.utcnow(),
     ))
@@ -436,18 +572,19 @@ def match_papelera_eliminar(
     db: Session = Depends(get_db),
     body: PapeleraEliminarBody = Body(...),
 ):
-    """Elimina definitivamente de la papelera: deja evento 'papelera_eliminado'. La fila
-    'descartado' QUEDA. Usuario server-side. Idempotente."""
+    """Elimina definitivamente de la papelera el PAR: deja evento 'papelera_eliminado'.
+    La fila 'descartado' QUEDA. Usuario server-side. Idempotente."""
     _require_enabled()
     usuario = _sello_usuario(user)
     producto = body.producto_plataforma.strip()
     if not producto:
         raise HTTPException(status_code=422, detail="producto_plataforma vacío.")
-    eliminado = _marcar_eliminado(db, producto, usuario)
+    eliminado = _marcar_eliminado(db, producto, body.codigo_elegido, usuario)
     db.commit()
-    logger.info("[MATCH][API] papelera/eliminar producto=%r por=%s eliminado=%s",
-                producto[:80], usuario, eliminado)
-    return {"ok": True, "eliminado": eliminado, "producto_plataforma": producto}
+    logger.info("[MATCH][API] papelera/eliminar producto=%r codigo=%s por=%s eliminado=%s",
+                producto[:80], body.codigo_elegido, usuario, eliminado)
+    return {"ok": True, "eliminado": eliminado, "producto_plataforma": producto,
+            "codigo_elegido": body.codigo_elegido}
 
 
 @router.post("/papelera/vaciar")
@@ -455,14 +592,14 @@ def match_papelera_vaciar(
     user=AllowedWriter,
     db: Session = Depends(get_db),
 ):
-    """Vacía la papelera: 'papelera_eliminado' para todo lo que hoy figura en ella.
+    """Vacía la papelera: 'papelera_eliminado' para cada PAR que hoy figura en ella.
     Usuario server-side. Idempotente."""
     _require_enabled()
     usuario = _sello_usuario(user)
     items = match_papelera(db)["items"]
     n = 0
     for it in items:
-        if _marcar_eliminado(db, it["producto_plataforma"], usuario):
+        if _marcar_eliminado(db, it["producto_plataforma"], it.get("candidato_codigo"), usuario, items):
             n += 1
     db.commit()
     logger.info("[MATCH][API] papelera/vaciar por=%s eliminados=%s", usuario, n)
@@ -527,7 +664,14 @@ def match_admin_estado(
     negocio_map = int(db.execute(select(func.count(MatchNegocioMap.codigo))).scalar_one() or 0)
     demanda_desc = int(db.execute(select(func.count(MatchDemandaDesc.desc_norm))).scalar_one() or 0)
     monodroga_map = int(db.execute(select(func.count(MatchMonodrogaMap.codigo))).scalar_one() or 0)
+    try:
+        from web_comparativas.migrations import match_homologaciones_estado_unique
+        _u = match_homologaciones_estado_unique(db.get_bind())
+        por_par = bool(_u["unique_par"] and not _u["unique_producto"])
+    except Exception as exc:  # noqa: BLE001 — el estado no debe romper por esto
+        por_par = f"error: {exc}"
     return {
+        "homologaciones_por_par": por_par,
         "ok": True,
         "match_enabled": MATCH_ENABLED(),
         "run_vigente": vigente.id if vigente else None,

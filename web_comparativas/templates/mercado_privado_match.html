@@ -489,6 +489,14 @@
   font-family:inherit; font-size:.76rem; padding:0; }
 .pap-foot .vaciar:hover{ text-decoration:underline; }
 .pap-empty{ padding:2.5rem 1rem; text-align:center; color:var(--ink-500); font-size:.85rem; }
+/* Aviso de reemplazo (409): reusa el overlay/modal de la papelera */
+.rem-modal{ max-width:440px; }
+.rem-chip{ color:var(--match-lvl-D); }
+.rem-prod{ max-width:330px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.rem-body{ padding:16px; font-size:.88rem; color:var(--ink-900); line-height:1.45; }
+.rem-foot{ display:flex; justify-content:flex-end; gap:.5rem; padding:12px 16px; border-top:1px solid var(--m-hair); }
+.rem-no{ background:#fff; color:var(--ink-700,#334155); border:1px solid var(--ink-200); }
+.rem-si{ background:var(--match-lvl-D); color:#fff; }
 .pap-empty i{ font-size:1.8rem; display:block; margin-bottom:.5rem; color:var(--ink-300); }
 </style>
 
@@ -580,6 +588,24 @@
       <div class="pap-foot" id="papFoot"></div>
     </div>
   </div>
+
+  <!-- Aviso de reemplazo: el MISMO par ya lo decidió otra usuaria con otra decisión -->
+  <div class="pap-overlay" id="reemplazoOverlay" role="alertdialog" aria-modal="true" aria-labelledby="reemplazoTitulo">
+    <div class="pap-modal rem-modal">
+      <div class="pap-head">
+        <span class="pap-chip rem-chip"><i class="bi bi-exclamation-triangle"></i></span>
+        <div>
+          <div class="tt" id="reemplazoTitulo">Esta candidata ya está decidida</div>
+          <div class="stx rem-prod" id="reemplazoProd"></div>
+        </div>
+      </div>
+      <div class="rem-body" id="reemplazoTexto"></div>
+      <div class="rem-foot">
+        <button class="btn-m rem-no" id="reemplazoNo" type="button">Cancelar</button>
+        <button class="btn-m rem-si" id="reemplazoSi" type="button">Reemplazar</button>
+      </div>
+    </div>
+  </div>
 </div>
 <div class="match-toast" id="matchToast"></div>
 
@@ -643,8 +669,41 @@
   async function getJSON(url, opts){
     const r=await fetch(url, opts);
     const j=await r.json().catch(()=>({}));
-    if(!r.ok || j.ok===false){ throw new Error((j&&j.detail)||(j&&j.message)||("HTTP "+r.status)); }
+    if(!r.ok || j.ok===false){
+      const d=j&&j.detail;
+      const msg=(typeof d==="string"&&d) || (d&&d.mensaje) || (j&&j.message) || (j&&j.error) || ("HTTP "+r.status);
+      const err=new Error(msg);
+      err.status=r.status; err.detail=d;   // 409 de Match: detalle de quién decidió el par
+      throw err;
+    }
     return j;
+  }
+  function postJSON(url, body){
+    return getJSON(url, { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(body) });
+  }
+
+  // Aviso "Ya la decidió X como … ¿Reemplazar?" (409 de homologar/descartar). Promesa → true/false.
+  function confirmarReemplazo(info, accion){
+    return new Promise((resolve)=>{
+      const ov=$("reemplazoOverlay");
+      const quien=(info&&(info.nombre_existente||info.usuario_existente))||"otra usuaria";
+      const como=(info&&info.decision_existente)==="homologado" ? "homologada" : "descartada";
+      const nueva=accion==="homologar" ? "homologarla" : "descartarla";
+      $("reemplazoTexto").innerHTML='Ya la decidió <b>'+esc(quien)+'</b> como <b>'+como+'</b>'+
+        (info&&info.updated_at ? ' ('+fmtFecha(info.updated_at)+')' : '')+'. ¿Reemplazar y '+nueva+'?';
+      $("reemplazoProd").textContent=(info&&info.producto_plataforma)||"";
+      ov.classList.add("open");
+      const fin=(v)=>{ ov.classList.remove("open"); ov.removeEventListener("click", onClick);
+                       document.removeEventListener("keydown", onKey); resolve(v); };
+      const onClick=(e)=>{
+        if(e.target.closest("#reemplazoSi")) fin(true);
+        else if(e.target.closest("#reemplazoNo") || e.target===ov) fin(false);
+      };
+      const onKey=(e)=>{ if(e.key==="Escape") fin(false); };
+      ov.addEventListener("click", onClick);
+      document.addEventListener("keydown", onKey);
+      setTimeout(()=>{ const b=$("reemplazoNo"); if(b) b.focus(); }, 0);
+    });
   }
   function animateFill(el, width){
     if(REDUCE){ el.style.width=width; return; }
@@ -1070,8 +1129,15 @@
       : { producto_plataforma:producto, codigo_elegido:codigo };
     let j;
     try{
-      j=await getJSON(API+"/"+accion, {
-        method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(body) });
+      try{
+        j=await postJSON(API+"/"+accion, body);
+      }catch(e){
+        // 409: el MISMO par ya lo decidió otra usuaria con otra decisión → aviso.
+        if(e.status!==409) throw e;
+        const ok=await confirmarReemplazo(e.detail, accion);
+        if(!ok){ box.querySelectorAll("button").forEach(b=>b.disabled=false); return; }
+        j=await postJSON(API+"/"+accion, Object.assign({}, body, { confirmar:true }));
+      }
     }catch(e){
       box.querySelectorAll("button").forEach(b=>b.disabled=false);
       console.error("[match] decidir error:", e);
@@ -1079,8 +1145,17 @@
       return;
     }
     const homol=accion==="homologar";
-    toast(homol ? "Homologada ✓" : "Descartada — a la papelera (recuperable 24 h)", false,
-          { label:"Deshacer", fn:()=>deshacerDecision(producto, codigo) });
+    if(j.noop){
+      // El par ya tenía esta misma decisión (la vista estaba desactualizada): no cambió
+      // nada, se conserva quién la decidió. Sin "Deshacer" (no es una decisión propia).
+      toast((homol ? "Ya estaba homologada" : "Ya estaba descartada")+" por "+(j.usuario||"otra usuaria"));
+    }else if(j.resultado==="reemplazada"){
+      // Sin "Deshacer": revertir borraría el par y no devolvería la decisión anterior.
+      toast(homol ? "Homologada ✓ (reemplazó la decisión anterior)" : "Descartada (reemplazó la decisión anterior)");
+    }else{
+      toast(homol ? "Homologada ✓" : "Descartada — a la papelera (recuperable 24 h)", false,
+            { label:"Deshacer", fn:()=>deshacerDecision(producto, codigo) });
+    }
 
     // Pasar la propuesta de pendientes a decididas (si el artículo sigue abierto).
     const esteArt = CUR && CUR.head.codigo===codigo;
@@ -1132,9 +1207,7 @@
   // si había salido).
   async function deshacerDecision(producto, codigo){
     try{
-      const r=await getJSON(API+"/revertir", {
-        method:"POST", headers:{ "Content-Type":"application/json" },
-        body:JSON.stringify({ producto_plataforma:producto }) });
+      const r=await postJSON(API+"/revertir", { producto_plataforma:producto, codigo_elegido:codigo });
       toast("Decisión revertida");
       loadDesempeno();
       if(r.decision_previa==="descartado") refreshPapelera();
@@ -1162,9 +1235,7 @@
     if(box) box.querySelectorAll("button").forEach(b=>b.disabled=true);
     let r;
     try{
-      r=await getJSON(API+"/revertir", {
-        method:"POST", headers:{ "Content-Type":"application/json" },
-        body:JSON.stringify({ producto_plataforma:card.dataset.prod }) });
+      r=await postJSON(API+"/revertir", { producto_plataforma:card.dataset.prod, codigo_elegido:card.dataset.cod });
     }catch(e){
       if(box) box.querySelectorAll("button").forEach(b=>b.disabled=false);
       console.error("[match] revertir error:", e);
@@ -1205,7 +1276,7 @@
     body.innerHTML=items.map(it=>{
       const k=lv(it.nivel_confianza);
       const soon = Number(it.horas_restantes)<3;
-      return '<div class="pap-row" data-prod="'+esc(it.producto_plataforma)+'">'+
+      return '<div class="pap-row" data-prod="'+esc(it.producto_plataforma)+'" data-cod="'+esc(it.candidato_codigo||"")+'">'+
         '<span class="chip lv-'+k+'">'+esc(it.nivel_confianza||"–")+'</span>'+
         '<div class="pap-info">'+
           '<div class="pap-prod" title="'+esc(it.producto_plataforma)+'">'+esc(it.producto_plataforma)+'</div>'+
@@ -1230,19 +1301,17 @@
   async function openPapelera(){ await refreshPapelera(); renderPapelera(PAP||{items:[]}); $("papOverlay").classList.add("open"); }
   function closePapelera(){ $("papOverlay").classList.remove("open"); }
 
-  async function restaurar(prod){
+  async function restaurar(prod, cod){
     try{
-      await getJSON(API+"/revertir", { method:"POST", headers:{ "Content-Type":"application/json" },
-        body:JSON.stringify({ producto_plataforma:prod }) });
+      await postJSON(API+"/revertir", { producto_plataforma:prod, codigo_elegido:cod });
       toast("Restaurada a la lista");
     }catch(e){ console.error("[match] restaurar error:", e); toast("Error: "+e.message, true); return; }
     // El artículo puede volver a la lista izquierda (vuelve a tener una pendiente).
     await refreshPapelera(); await loadDesempeno(); await loadArticulos({ silent:true }); await reloadCandidatas();
   }
-  async function eliminarPap(prod){
+  async function eliminarPap(prod, cod){
     try{
-      await getJSON(API+"/papelera/eliminar", { method:"POST", headers:{ "Content-Type":"application/json" },
-        body:JSON.stringify({ producto_plataforma:prod }) });
+      await postJSON(API+"/papelera/eliminar", { producto_plataforma:prod, codigo_elegido:cod });
       toast("Eliminada definitivamente");
     }catch(e){ console.error("[match] eliminar error:", e); toast("Error: "+e.message, true); return; }
     await refreshPapelera(); await loadDesempeno();
@@ -1313,9 +1382,9 @@
   document.addEventListener("keydown", (e)=>{ if(e.key==="Escape" && $("papOverlay").classList.contains("open")) closePapelera(); });
   $("papBody").addEventListener("click", (e)=>{
     const row=e.target.closest(".pap-row"); if(!row) return;
-    const prod=row.dataset.prod;
-    if(e.target.closest("[data-restore]")) restaurar(prod);
-    else if(e.target.closest("[data-del]")) eliminarPap(prod);
+    const prod=row.dataset.prod, cod=row.dataset.cod;
+    if(e.target.closest("[data-restore]")) restaurar(prod, cod);
+    else if(e.target.closest("[data-del]")) eliminarPap(prod, cod);
   });
   $("papFoot").addEventListener("click", (e)=>{ if(e.target.closest("#papVaciar")) vaciarPap(); });
 

@@ -46,6 +46,121 @@ def _add_column_safe(conn, ddl: str, description: str) -> bool:
         return False
 
 
+_MH = "match_homologaciones"
+_MH_UQ_PAR = "uq_match_homologaciones_prod_cod"
+_MH_IX_PROD = "ix_match_homologaciones_producto_plataforma"
+_MH_COLS = ("id, producto_plataforma, codigo_elegido, descripcion_elegida, decision, "
+            "usuario, import_run_id, created_at, updated_at")
+
+
+def match_homologaciones_estado_unique(eng=None) -> dict:
+    """Qué UNIQUE tiene hoy match_homologaciones: el viejo (solo producto_plataforma)
+    y/o el nuevo por par (producto_plataforma, codigo_elegido). Solo lectura."""
+    eng = eng or engine
+    insp = inspect(eng)
+    if not insp.has_table(_MH):
+        return {"tabla": False, "unique_producto": [], "unique_par": False}
+    viejos, par = [], False
+    for u in insp.get_unique_constraints(_MH):
+        cols = list(u.get("column_names") or [])
+        if cols == ["producto_plataforma"]:
+            viejos.append(("constraint", u.get("name")))
+        elif set(cols) == {"producto_plataforma", "codigo_elegido"}:
+            par = True
+    for i in insp.get_indexes(_MH):
+        if not i.get("unique"):
+            continue
+        cols = list(i.get("column_names") or [])
+        if cols == ["producto_plataforma"]:
+            viejos.append(("index", i.get("name")))
+        elif set(cols) == {"producto_plataforma", "codigo_elegido"}:
+            par = True
+    return {"tabla": True, "unique_producto": viejos, "unique_par": par}
+
+
+def ensure_match_homologaciones_por_par(eng=None) -> str:
+    """Match: la decisión vigente pasa de UNA por descripción a UNA por PAR
+    (producto_plataforma, codigo_elegido). Idempotente; no borra ni cambia filas.
+
+    Las filas existentes ya son únicas por descripción → también lo son por par, así que
+    el UNIQUE nuevo entra sin conflictos.
+      - Postgres: DROP del UNIQUE viejo + ADD CONSTRAINT del par + índice simple por
+        descripción (lookups). Transacción única, con lock_timeout para no quedar
+        colgado detrás de una transacción larga (si no toma el lock, falla y se reintenta
+        en el próximo arranque; la tabla queda como estaba).
+      - SQLite: el UNIQUE viejo es inline en el CREATE TABLE (no se puede dropear):
+        se reconstruye la tabla (RENAME → CREATE nueva → INSERT SELECT → DROP vieja)
+        dentro de un BEGIN IMMEDIATE explícito (atómico).
+    """
+    eng = eng or engine
+    est = match_homologaciones_estado_unique(eng)
+    if not est["tabla"]:
+        return "sin tabla (create_all la crea con el esquema nuevo)"
+    if not est["unique_producto"] and est["unique_par"]:
+        return "ya por par (OK, idempotente)"
+
+    if eng.url.get_backend_name() == "sqlite":
+        from sqlalchemy.schema import CreateIndex, CreateTable
+        from web_comparativas.match.models import MatchHomologacion
+
+        tabla = MatchHomologacion.__table__
+        ddl_tabla = str(CreateTable(tabla).compile(dialect=eng.dialect))
+        ddl_idx = [str(CreateIndex(ix).compile(dialect=eng.dialect)) for ix in tabla.indexes]
+        raw = eng.raw_connection()
+        try:
+            dbapi = raw.driver_connection
+            iso_prev = dbapi.isolation_level
+            dbapi.isolation_level = None  # control manual de la transacción
+            cur = dbapi.cursor()
+            try:
+                cur.execute("BEGIN IMMEDIATE")
+                n_antes = cur.execute(f"SELECT COUNT(*) FROM {_MH}").fetchone()[0]
+                cur.execute(f"ALTER TABLE {_MH} RENAME TO {_MH}__old")
+                for (nombre,) in cur.execute(
+                    "SELECT name FROM sqlite_master WHERE type='index' "
+                    f"AND tbl_name='{_MH}__old' AND sql IS NOT NULL"
+                ).fetchall():
+                    cur.execute(f'DROP INDEX "{nombre}"')
+                cur.execute(ddl_tabla)
+                for d in ddl_idx:
+                    cur.execute(d)
+                cur.execute(f"INSERT INTO {_MH} ({_MH_COLS}) SELECT {_MH_COLS} FROM {_MH}__old")
+                n_despues = cur.execute(f"SELECT COUNT(*) FROM {_MH}").fetchone()[0]
+                if n_despues != n_antes:
+                    raise RuntimeError(f"conteo distinto tras copiar: {n_antes} -> {n_despues}")
+                cur.execute(f"DROP TABLE {_MH}__old")
+                cur.execute("COMMIT")
+            except Exception:
+                cur.execute("ROLLBACK")
+                raise
+            finally:
+                cur.close()
+                dbapi.isolation_level = iso_prev
+        finally:
+            raw.close()
+        return f"SQLite: tabla reconstruida por par ({n_despues} filas conservadas)"
+
+    with eng.begin() as conn:
+        conn.execute(text("SET LOCAL lock_timeout = '15s'"))
+        n_antes = conn.execute(text(f"SELECT COUNT(*) FROM {_MH}")).scalar()
+        for tipo, nombre in est["unique_producto"]:
+            if tipo == "constraint":
+                conn.execute(text(f'ALTER TABLE {_MH} DROP CONSTRAINT IF EXISTS "{nombre}"'))
+            else:
+                conn.execute(text(f'DROP INDEX IF EXISTS "{nombre}"'))
+        if not est["unique_par"]:
+            conn.execute(text(
+                f"ALTER TABLE {_MH} ADD CONSTRAINT {_MH_UQ_PAR} "
+                "UNIQUE (producto_plataforma, codigo_elegido)"
+            ))
+        conn.execute(text(
+            f"CREATE INDEX IF NOT EXISTS {_MH_IX_PROD} ON {_MH} (producto_plataforma)"
+        ))
+        n_despues = conn.execute(text(f"SELECT COUNT(*) FROM {_MH}")).scalar()
+    return (f"Postgres: UNIQUE por par aplicado (borrados: {est['unique_producto']}; "
+            f"filas {n_antes} -> {n_despues})")
+
+
 def ensure_access_scope_column():
     """
     Verifica si la tabla 'users' tiene la columna 'access_scope'.

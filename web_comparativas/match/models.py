@@ -38,6 +38,9 @@ DECISION_REVERTIDO = "revertido"
 # Evento de "eliminar definitivamente" desde la papelera (solo bitácora; la fila
 # 'descartado' QUEDA, sale de la papelera al instante). No cambia esquema.
 EVENTO_PAPELERA_ELIMINADO = "papelera_eliminado"
+# Evento de la restauración de pares pisados por la regla vieja (solo bitácora, lo
+# escribe scripts/restore_match_pisadas.py; la fila restaurada conserva autora y fecha).
+EVENTO_RESTAURADO = "restaurado"
 
 
 class MatchImportRun(Base):
@@ -106,15 +109,19 @@ class MatchPropuesta(Base):
 
 
 class MatchHomologacion(Base):
-    """Decisión VIGENTE por descripción de portal (upsert last-wins).
+    """Decisión VIGENTE por PAR (descripción de portal, código elegido).
 
-    `usuario` se SELLA server-side desde la sesión, nunca del body. Una sola fila por
-    `producto_plataforma` (UNIQUE): la última decisión gana."""
+    `usuario` se SELLA server-side desde la sesión, nunca del body. Una fila por par
+    (UNIQUE producto_plataforma + codigo_elegido): una descripción puede quedar
+    homologada con VARIOS artículos (regla de negocio nov-2026: "se homologa con todos
+    los artículos que sirvan"). Decidir otra candidata de la misma descripción NO pisa
+    las demás. Antes (hasta nov-2026) el UNIQUE era solo por descripción y la última
+    decisión borraba a las otras; la migración es `ensure_match_homologaciones_por_par`."""
 
     __tablename__ = "match_homologaciones"
 
     id = Column(Integer, primary_key=True)
-    producto_plataforma = Column(Text, nullable=False, unique=True)
+    producto_plataforma = Column(Text, nullable=False, index=True)
     codigo_elegido = Column(String(120), nullable=True)   # normalmente = candidato_codigo
     descripcion_elegida = Column(Text, nullable=True)
     decision = Column(String(20), nullable=False)         # homologado | descartado
@@ -126,6 +133,14 @@ class MatchHomologacion(Base):
         nullable=False,
         default=dt.datetime.utcnow,
         onupdate=dt.datetime.utcnow,
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "producto_plataforma",
+            "codigo_elegido",
+            name="uq_match_homologaciones_prod_cod",
+        ),
     )
 
 

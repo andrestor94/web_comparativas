@@ -294,6 +294,16 @@ def run_startup_migrations_once() -> None:
     except Exception as e:
         print(f"[MIGRATION] create_all warning: {e}", flush=True)
 
+    # Match: decisión vigente por PAR (descripción, código) en vez de por descripción.
+    # DESPUÉS de create_all (en una base nueva la tabla ya nace por par → no-op).
+    try:
+        from web_comparativas.migrations import ensure_match_homologaciones_por_par
+        _mh = ensure_match_homologaciones_por_par()
+        print(f"[MIGRATION] SUCCESS: match_homologaciones por par -> {_mh}", flush=True)
+    except Exception as e:
+        print(f"[MIGRATION] ERROR match_homologaciones por par (la tabla queda como estaba; "
+              f"se reintenta en el próximo arranque): {e}", flush=True)
+
     # Tablas precalculadas de Match: el CÓMPUTO (leer dimensionamiento_records, ~1M
     # filas en prod) SOLO corre en local (SQLite). En Render (Postgres) NUNCA se
     # calcula al boot — la data se calcula local y viaja por push
