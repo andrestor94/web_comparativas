@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SIEM se renueva</title>
+<noscript><meta http-equiv="refresh" content="0;url=https://siem-suizoargentina.onrender.com/?desde=siem1"></noscript>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/*
+VOICE: lanzamiento corporativo, el mismo lenguaje del video de SIEM
+IDEA: la pantalla de transición de una presentación de producto: telón, logo, suites, Home
+PICTURE: las seis suites reales y la Home real de SIEM 2.0
+COLOUR and TYPE: azul profundo del video, blanco, ámbar solo para la acción; Outfit
+LAYOUT: escenario 16:9 que se adapta a la ventana, una escena por vez
+*/
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;background:#031833;font-family:Outfit,system-ui,sans-serif;color:#fff}
+#bg{position:fixed;inset:0;background:radial-gradient(ellipse at 50% 42%,#1d5aa6 0%,#0f3d78 34%,#072a57 62%,#031833 100%)}
+#stars{position:fixed;inset:0;width:100%;height:100%}
+#stage{position:absolute;left:0;top:0;width:1280px;height:720px;transform-origin:0 0}
+.a{position:absolute;opacity:0;transition:opacity .9s ease,transform 1.1s cubic-bezier(.2,.8,.2,1)}
+.a.on{opacity:1;transform:none}
+#sphere{left:190px;top:-90px;width:900px;height:900px;border-radius:50%;background:radial-gradient(circle,rgba(90,160,235,.42) 0%,rgba(40,110,200,.18) 42%,rgba(20,70,150,0) 70%);transform:scale(.55);transition:opacity 2s ease,transform 2.4s cubic-bezier(.2,.8,.2,1)}
+#ov{left:0;right:0;top:250px;text-align:center;font-size:14px;letter-spacing:5px;color:#f6b94a;font-weight:500}
+#hl{left:0;right:0;top:288px;text-align:center;font-size:56px;font-weight:600;line-height:1.15;opacity:1}
+.w{display:inline-block;opacity:0;transform:translateY(22px);transition:opacity .7s,transform .8s cubic-bezier(.2,.8,.2,1)}
+.w.on{opacity:1;transform:none}
+.w.am{color:#f6b94a}
+#hl.out,#ov.out{opacity:0;transition:opacity .6s}
+#line{left:640px;top:360px;height:1px;width:0;background:linear-gradient(90deg,rgba(255,255,255,0),rgba(255,255,255,.75),rgba(255,255,255,0));transition:all 1.5s cubic-bezier(.3,.8,.3,1)}
+#line.on{left:190px;width:900px;opacity:.8}
+#lb{left:345px;top:289px;width:590px;transform:scale(1.07)}
+#corner{left:40px;top:30px;width:150px;transform:translateY(-8px)}
+#t3{left:0;right:0;top:92px;text-align:center;font-size:52px;font-weight:600;transform:translateY(16px)}
+#cards{left:91px;top:214px;width:1098px;height:300px;display:flex;gap:18px;opacity:1}
+.cd{width:168px;height:272px;border-radius:16px;overflow:hidden;opacity:0;transform:translateY(46px) scale(.96);transition:opacity .7s,transform .9s cubic-bezier(.2,.8,.2,1)}
+.cd img{width:100%;height:100%;object-fit:cover;display:block}
+.cd.on{opacity:1;transform:none}
+.cd.on.dim{opacity:.42;transform:scale(.95)}
+.cd.on.act{opacity:1;transform:translateY(-14px) scale(1.07)}
+#t4{left:0;right:0;top:56px;text-align:center;font-size:44px;font-weight:600;transform:translateY(16px)}
+#t4 span{color:#f6b94a}
+#hwrap{left:190px;top:146px;width:900px;height:500px;perspective:1400px;opacity:1}
+#home{position:absolute;inset:0;border-radius:14px;overflow:hidden;opacity:0;transform-origin:50% 50%;transform:translateZ(-900px);transition:opacity 1.2s ease,transform 2s cubic-bezier(.16,.84,.24,1);box-shadow:0 40px 90px rgba(0,10,30,.45)}
+#home.on.pass{opacity:0;transform:translateZ(260px);transition:opacity .7s ease,transform .9s cubic-bezier(.5,0,.75,0)}
+#home.on{opacity:1;transform:none}
+#home img{width:100%;height:100%;object-fit:cover;display:block}
+.br{position:absolute;width:26px;height:26px;border-color:rgba(150,200,255,.75);border-style:solid;opacity:0;transition:opacity .6s .9s,transform 1.1s .9s cubic-bezier(.2,.8,.2,1)}
+.b1{transform:translate(-60px,-40px)}.b2{transform:translate(60px,-40px)}.b3{transform:translate(-60px,40px)}.b4{transform:translate(60px,40px)}
+#home.on~.br{opacity:1;transform:none}
+#home.on.pass~.br{opacity:0;transition:opacity .4s}
+.b1{left:-12px;top:-12px;border-width:2px 0 0 2px}.b2{right:-12px;top:-12px;border-width:2px 2px 0 0}.b3{left:-12px;bottom:-12px;border-width:0 0 2px 2px}.b4{right:-12px;bottom:-12px;border-width:0 2px 2px 0}
+#fl{left:345px;top:128px;width:590px;transform:translateY(14px)}
+#ft{left:0;right:0;top:296px;text-align:center;font-size:38px;font-weight:500;transform:translateY(14px)}
+#ul{left:0;right:0;top:364px;text-align:center;font-size:15px;color:#8fb2dd;transition:opacity .9s ease,transform 1.1s cubic-bezier(.2,.8,.2,1),color .5s;transform:translateY(14px)}
+#ul.nv{color:#f6b94a}
+#fu{left:380px;top:392px;width:520px;height:58px;border-radius:29px;background:rgba(255,255,255,.08);border:1px solid rgba(190,220,255,.28);display:flex;align-items:center;gap:12px;padding:0 9px 0 26px;transform:translateY(14px)}
+#uv{position:relative;flex:1;height:100%;overflow:hidden}
+#uo,#un{position:absolute;left:0;top:50%;font-size:20px;white-space:nowrap;transition:transform .8s cubic-bezier(.2,.8,.2,1),opacity .6s}
+#uo{color:#9db6d6;transform:translateY(-50%)}
+#uo i{position:absolute;left:-5px;top:54%;height:2px;width:0;background:#f6b94a;transition:width .55s ease}
+#fu.x #uo i{width:calc(100% + 10px)}
+#fu.y #uo{transform:translateY(-170%);opacity:0}
+#un{color:#fff;font-weight:500;transform:translateY(90%);opacity:0}
+#fu.y #un{transform:translateY(-50%);opacity:1}
+#cp{font:500 14px Outfit,sans-serif;color:#cfe3ff;background:rgba(255,255,255,.1);border:0;border-radius:18px;padding:10px 16px;cursor:pointer;opacity:0;transition:opacity .5s}
+#fu.y #cp{opacity:1}
+#cp:hover{background:rgba(255,255,255,.18)}
+#fb{left:0;right:0;top:478px;display:flex;flex-direction:column;align-items:center;transform:translateY(14px)}
+#go{font:600 20px Outfit,sans-serif;color:#0d2747;background:#f6b94a;border:0;border-radius:30px;padding:16px 38px;cursor:pointer;box-shadow:0 10px 30px rgba(246,185,74,.28)}
+#go:hover{background:#ffc862}
+#pg{width:240px;height:3px;border-radius:2px;background:rgba(255,255,255,.16);margin-top:22px;overflow:hidden}
+#pgf{height:100%;width:0;background:#f6b94a}
+#cdt{font-size:15px;color:#b9d2f2;margin-top:10px}
+#hint{left:0;right:0;top:640px;text-align:center;font-size:14px;color:#8fb2dd}
+#hint b{font-weight:500;color:#cfe3ff;border:1px solid rgba(190,220,255,.35);border-radius:6px;padding:1px 7px;margin:0 2px}
+#arr{left:60px;top:36px;width:1160px;height:645px;border-radius:16px;overflow:hidden;transform:scale(1.04);box-shadow:0 40px 90px rgba(0,10,30,.45)}
+#arr img{width:100%;height:100%;object-fit:cover;display:block}
+#toast{right:96px;bottom:74px;width:380px;background:#fff;color:#14263f;border-radius:18px;padding:20px 22px;box-shadow:0 24px 60px rgba(10,30,60,.28);transform:translateY(26px)}
+#toast .tp{display:flex;gap:14px;align-items:center}
+#ic{width:54px;height:54px;border-radius:14px;background:#17375e;display:flex;align-items:center;justify-content:center;flex:none}
+#ic img{width:40px}
+#toast h3{font-size:19px;font-weight:600}
+#toast p{font-size:14px;color:#55657a;margin-top:3px;line-height:1.45}
+#toast .bt{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}
+#toast button{font:500 15px Outfit,sans-serif;border-radius:12px;padding:10px 18px;cursor:pointer}
+.gh{background:#fff;color:#33475f;border:1px solid #d6dde7}
+.pr{background:#17375e;color:#fff;border:0}
+#skip,#again{position:fixed;font:500 14px Outfit,sans-serif;color:#cfe3ff;background:rgba(255,255,255,.08);border:1px solid rgba(190,220,255,.25);border-radius:20px;padding:9px 18px;cursor:pointer;transition:opacity .4s;min-height:40px}
+#skip{right:22px;top:20px}
+#again{left:22px;bottom:20px;opacity:0;pointer-events:none}
+#again.on{opacity:1;pointer-events:auto}
+@media(prefers-reduced-motion:reduce){.a,.w,.cd,#home{transition:opacity .3s!important}}
+</style>
+</head>
+<body data-modo="redirigir">
+<div id="bg"></div>
+<canvas id="stars"></canvas>
+<div id="stage">
+  <div class="a" id="sphere"></div>
+  <div class="a" id="ov">SIEM SE RENUEVA</div>
+  <div class="a" id="hl"><div><span class="w">Estás</span> <span class="w">a</span> <span class="w">punto</span> <span class="w">de</span> <span class="w">entrar</span></div><div><span class="w">a</span> <span class="w">un</span> <span class="w">SIEM</span> <span class="w am">completamente</span> <span class="w am">nuevo.</span></div></div>
+  <div class="a" id="line"></div>
+  <img class="a" id="lb" src="/static/transicion/img/logo.png" alt="SIEM, Suizo Argentina, Sistema integrado de estimación de mercados">
+  <img class="a" id="corner" src="/static/transicion/img/logo.png" alt="">
+  <div class="a" id="t3">Todo SIEM, en seis suites.</div>
+  <div class="a" id="cards"></div>
+  <div class="a" id="t4">Tu nuevo SIEM <span>ya está listo.</span></div>
+  <div class="a" id="hwrap"><div id="home"><img src="/static/transicion/img/home.jpg" alt="Home de SIEM 2.0 con las suites"></div><i class="br b1"></i><i class="br b2"></i><i class="br b3"></i><i class="br b4"></i></div>
+  <img class="a" id="fl" src="/static/transicion/img/logo.png" alt="SIEM">
+  <div class="a" id="ft">Inteligencia comercial en un solo lugar.</div>
+  <div class="a" id="ul">Dirección anterior</div>
+  <div class="a" id="fu"><div id="uv"><span id="uo"><span id="uot"></span><i></i></span><span id="un">siem-suizoargentina.onrender.com</span></div><button id="cp">Copiar</button></div>
+  <div class="a" id="fb"><button id="go">Entrar al nuevo SIEM &rarr;</button><div id="pg"><div id="pgf"></div></div><div id="cdt">Te llevamos en <span id="cn">5</span> segundos</div></div>
+  <div class="a" id="hint">Guardá la nueva dirección en favoritos con <b>Ctrl</b>+<b>D</b></div>
+</div>
+<button id="skip">Saltar</button>
+<script>
+{
+const $=id=>document.getElementById(id);
+const stage=$('stage');
+const H=location.host;const ANT=(H.endsWith('.onrender.com')&&!H.startsWith('siem-suizoargentina'))?H:'web-comparativas.onrender.com';
+$('uot').textContent=ANT;
+const fit=()=>{const s=Math.min(innerWidth/1280,innerHeight/720);stage.style.transform=`scale(${s})`;stage.style.left=(innerWidth-1280*s)/2+'px';stage.style.top=(innerHeight-720*s)/2+'px'};
+addEventListener('resize',fit);fit();
+
+const cv=$('stars'),cx=cv.getContext('2d');let ST=[];
+const mk=()=>{cv.width=innerWidth*devicePixelRatio;cv.height=innerHeight*devicePixelRatio;ST=Array.from({length:170},()=>({x:Math.random()*cv.width,y:Math.random()*cv.height,r:(Math.random()*1.3+.4)*devicePixelRatio,a:Math.random()*.6+.2,p:Math.random()*6.28,s:Math.random()*.6+.2}))};
+mk();addEventListener('resize',mk);
+const tw=t=>{cx.clearRect(0,0,cv.width,cv.height);for(const s of ST){cx.globalAlpha=s.a*(.65+.35*Math.sin(t/1000*s.s+s.p));cx.fillStyle='#dbe9ff';cx.beginPath();cx.arc(s.x,s.y,s.r,0,6.28);cx.fill()}requestAnimationFrame(tw)};
+requestAnimationFrame(tw);
+
+const SU=[['mercado-privado','Mercado Privado'],['mercado-publico','Mercado Público'],['forecast','Forecast'],['indicadores','Indicadores Comerciales'],['gestion-comercial','Gestión Comercial'],['sic','S.I.C.']];
+$('cards').innerHTML=SU.map(s=>`<div class="cd"><img src="/static/transicion/img/${s[0]}.jpg" alt="${s[1]}"></div>`).join('');
+const cds=[...document.querySelectorAll('.cd')],ws=[...document.querySelectorAll('.w')];
+
+const DESTINO='https://siem-suizoargentina.onrender.com/?desde=siem1';
+const MODO=document.body.dataset.modo||'redirigir';
+let T=[],raf=null;
+const at=(ms,f)=>T.push(setTimeout(f,ms));
+const on=(...ids)=>ids.forEach(i=>$(i).classList.add('on'));
+const off=(...ids)=>ids.forEach(i=>$(i).classList.remove('on'));
+const visto=()=>{try{return localStorage.getItem('siem2_intro_vista')==='1'}catch(e){return false}};
+const marcar=()=>{try{localStorage.setItem('siem2_intro_vista','1')}catch(e){}};
+const hideSkip=()=>{$('skip').style.opacity=0;$('skip').style.pointerEvents='none'};
+function clear(){T.forEach(clearTimeout);T=[];cancelAnimationFrame(raf)}
+function ir(){clear();location.href=DESTINO}
+
+function finale(t0){
+  marcar();on('sphere');at(t0,()=>on('fl'));at(t0+350,()=>on('ft'));at(t0+650,()=>on('ul','fu'));at(t0+1500,()=>$('fu').classList.add('x'));
+  at(t0+2450,()=>{$('fu').classList.add('y');$('ul').textContent='Nueva dirección';$('ul').classList.add('nv')});at(t0+3100,()=>on('fb','hint'));
+  at(t0+3250,()=>{hideSkip();const s=performance.now(),D=5000;
+    const st=n=>{const p=Math.min((n-s)/D,1);$('pgf').style.width=p*100+'%';$('cn').textContent=Math.ceil(5-p*5);if(p<1)raf=requestAnimationFrame(st);else ir()};raf=requestAnimationFrame(st)});
+}
+function run(){
+  at(200,()=>on('ov'));
+  ws.forEach((w,i)=>at(450+i*170,()=>w.classList.add('on')));
+  at(2900,()=>{$('hl').style.transition='opacity .6s';$('hl').style.opacity=0;off('ov')});
+  at(3300,()=>{on('sphere','line','lb')});
+  at(4700,()=>{$('line').style.opacity=0});
+  at(5700,()=>{off('lb');on('corner','t3')});
+  cds.forEach((c,i)=>at(5950+i*110,()=>c.classList.add('on')));
+  cds.forEach((c,i)=>at(7300+i*430,()=>cds.forEach((d,j)=>{d.classList.toggle('act',i==j);d.classList.toggle('dim',i!=j)})));
+  at(9900,()=>cds.forEach(d=>d.classList.remove('act','dim')));
+  at(10400,()=>{off('t3');cds.forEach(c=>c.classList.remove('on'))});
+  at(10900,()=>{on('t4','hwrap');$('home').classList.add('on')});
+  at(14000,()=>{off('t4');$('home').classList.add('pass')});
+  finale(14700);
+}
+function skip(){clear();$('hl').style.opacity=0;off('ov','lb','t3','t4');cds.forEach(c=>c.classList.remove('on','act','dim'));$('home').classList.remove('on');on('corner');finale(100)}
+function mantenimiento(){hideSkip();$('hint').style.top='392px';$('hl').style.opacity=0;$('ft').textContent='Estamos preparando el nuevo SIEM.';$('hint').textContent='En unos minutos vas a poder ingresar. Esta página se actualiza sola.';
+  on('sphere');at(300,()=>on('fl'));at(700,()=>on('ft'));at(1000,()=>on('hint'));at(60000,()=>location.reload())}
+
+$('skip').onclick=skip;
+$('go').onclick=ir;
+$('cp').onclick=async()=>{try{await navigator.clipboard.writeText('https://siem-suizoargentina.onrender.com');$('cp').textContent='Copiada'}catch(e){$('cp').textContent='Copiá la dirección'}setTimeout(()=>$('cp').textContent='Copiar',2200)};
+if(MODO==='mantenimiento')mantenimiento();
+else if(visto()){on('corner');finale(200)}
+else run();
+}
+</script>
+</body>
+</html>

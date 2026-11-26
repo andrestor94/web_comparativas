@@ -771,6 +771,36 @@ app.add_middleware(
     max_age=60*60*24*7,
 )
 
+# ── Transición a SIEM 2.0 ─────────────────────────────────────────────────────
+# MODO_TRANSICION: "apagado" (default) | "mantenimiento" | "redirigir".
+# Distinto de "apagado": todo GET de navegador (Accept con text/html) fuera de /static
+# recibe la pantalla de transición. POST, API, ingesta y cargas siguen igual.
+# Se registra después de Session/Tracking/DB/Auth → corre ANTES que ellos (no abre
+# sesión de DB ni registra tracking). Sólo GZip queda por fuera.
+_MODOS_TRANSICION = {"apagado", "mantenimiento", "redirigir"}
+_MODO_TRANSICION = (os.getenv("MODO_TRANSICION") or "apagado").strip().lower()
+if _MODO_TRANSICION not in _MODOS_TRANSICION:
+    logger.warning("[TRANSICION] MODO_TRANSICION=%r inválido; se usa 'apagado'", _MODO_TRANSICION)
+    _MODO_TRANSICION = "apagado"
+print(f"[TRANSICION] MODO_TRANSICION={_MODO_TRANSICION}", flush=True)
+
+if _MODO_TRANSICION != "apagado":
+    _TRANSICION_HTML = (
+        (BASE_DIR / "static" / "transicion" / "transicion_siem2.html")
+        .read_text(encoding="utf-8")
+        .replace('data-modo="redirigir"', f'data-modo="{_MODO_TRANSICION}"')
+    )
+
+    @app.middleware("http")
+    async def transicion_siem2(request: Request, call_next):
+        if (
+            request.method == "GET"
+            and not request.url.path.startswith("/static")
+            and "text/html" in request.headers.get("accept", "").lower()
+        ):
+            return HTMLResponse(_TRANSICION_HTML, status_code=200, headers={"Cache-Control": "no-store"})
+        return await call_next(request)
+
 # Compresión HTTP: reduce client-table (~1.7 MB) y treemap transferidos al navegador.
 # Outermost — comprime la respuesta final antes de enviarla al cliente.
 # minimum_size=1000 evita overhead en respuestas pequeñas (filtros, KPIs, etc.).
