@@ -170,7 +170,7 @@ function run(){
   finale(14700);
 }
 function skip(){clear();$('hl').style.opacity=0;off('ov','lb','t3','t4');cds.forEach(c=>c.classList.remove('on','act','dim'));$('home').classList.remove('on');on('corner');finale(100)}
-function mantenimiento(){hideSkip();$('hint').style.top='392px';$('hl').style.opacity=0;$('ft').textContent='Estamos preparando el nuevo SIEM.';$('hint').textContent='En unos minutos vas a poder ingresar. Esta página se actualiza sola.';
+function mantenimiento(){hideSkip();$('hint').style.top='392px';$('hl').style.opacity=0;$('ft').textContent='Estamos preparando el nuevo SIEM.';$('hint').textContent='Muy pronto vas a poder ingresar. Esta página se actualiza sola.';
   on('sphere');at(300,()=>on('fl'));at(700,()=>on('ft'));at(1000,()=>on('hint'));at(60000,()=>location.reload())}
 
 $('skip').onclick=skip;
